@@ -122,8 +122,9 @@ An `MCPTool` whose input schema is an object with the given `properties` (a JSON
 `Dict` per argument; use [`MODEL_SCHEMA`](@ref) for `"model"`). `handler(args::AbstractDict)`
 returns a `Dict` (sent as JSON) or a `Content`. Errors thrown by the handler are returned to
 the client as an MCP error result with the message, instead of crashing the call.
+Set `read_only = false` for tools that can write files (e.g. via `save_path`).
 """
-function dynamica_tool(; name, description, properties, required = ["model"], handler)
+function dynamica_tool(; name, description, properties, required = ["model"], handler, read_only = true)
     schema = Dict{String, Any}("type" => "object", "properties" => properties, "required" => required)
     wrapped = function (args)
         try
@@ -139,5 +140,5 @@ function dynamica_tool(; name, description, properties, required = ["model"], ha
         end
     end
     return MCPTool(name = name, description = description, input_schema = schema, handler = wrapped,
-                   annotations = Dict{String, Any}("readOnlyHint" => true, "openWorldHint" => false))
+                   annotations = Dict{String, Any}("readOnlyHint" => read_only, "openWorldHint" => false))
 end

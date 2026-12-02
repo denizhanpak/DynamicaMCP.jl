@@ -18,6 +18,13 @@ julia --project=. -e 'using Pkg; Pkg.instantiate()'
 claude mcp add -s user dynamica -- julia --project=$PWD $PWD/bin/server.jl
 ```
 
+## Tutorial
+
+[docs/tutorial.md](docs/tutorial.md) walks through a session with an assistant on three models
+(a 1D cubic, a 2D competitive Lotka–Volterra system, and a 3-neuron CTRNN), using the four analysis tools (`equilibria`, `equilibrium_branches`, `limit_cycle`,
+`bifurcation_curves`). Two plotting tools, `flow_plot` and `phase_portrait`, return PNG images
+(and can optionally save them to a `.png` path).
+
 ## Adding tools
 
 Push an `MCPTool` onto `DynamicaMCP.TOOLS` (see `src/DynamicaMCP.jl`). The server talks to the
