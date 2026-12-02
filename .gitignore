@@ -1,0 +1,9 @@
+# Julia: the manifest is not committed; Dynamica is found through [sources] in Project.toml
+/Manifest.toml
+/Manifest-v*.toml
+*.jl.cov
+*.jl.*.cov
+*.jl.mem
+
+.DS_Store
+.vscode/

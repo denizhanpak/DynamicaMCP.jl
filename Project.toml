@@ -1,0 +1,23 @@
+name = "DynamicaMCP"
+uuid = "97ad19ec-db51-4842-8e7b-e6f597f785d9"
+version = "0.1.0"
+authors = ["denizhanpak <denpak@iu.edu>"]
+
+[deps]
+Dynamica = "d62cd1a7-f56d-4deb-8b9f-d0a6ca0ceda4"
+ModelContextProtocol = "c58f755f-f2a7-4f48-bf29-4e9659b78499"
+RuntimeGeneratedFunctions = "7e49a35a-f44a-4d26-94aa-eba1b4ca6b47"
+
+[sources]
+Dynamica = {path = "../Dynamica.jl"}
+
+[compat]
+ModelContextProtocol = "0.7.0"
+RuntimeGeneratedFunctions = "0.5.27"
+julia = "1.11"
+
+[extras]
+Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[targets]
+test = ["Test"]
