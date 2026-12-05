@@ -81,6 +81,46 @@ _pp_box(names, lo, hi) = [Dict("name" => n, "min" => lo, "max" => hi) for n in n
         @test !haskey(a, "period")
     end
 
+    @testset "3-neuron CTRNN (tutorial 4.3): bounded time, the right attractors" begin
+        # With Attractors.jl's automatic time step (about 0.6 here, a seventh of the period) the
+        # recurrence search at (w, s) = (-16.67, 1.667) ran for more than 15 minutes; the automatic
+        # step can also throw a BoundsError when several searches run on threads at once.
+        ctrnn(w, s) = Dict{String, Any}(
+            "states" => _pp_box(["y1", "y2", "y3"], -25, 25),
+            "parameters" => [Dict("name" => "w", "min" => -20, "max" => 0, "value" => w),
+                             Dict("name" => "s", "min" => 0, "max" => 10, "value" => s),
+                             Dict("name" => "theta", "min" => 0, "max" => 20, "value" => 10)],
+            "rhs" => ["-y1 + s/(1 + exp(-(y1 + theta))) + w/(1 + exp(-(y3 + theta)))",
+                      "-y2 + s/(1 + exp(-(y2 + theta))) + w/(1 + exp(-(y1 + theta)))",
+                      "-y3 + s/(1 + exp(-(y3 + theta))) + w/(1 + exp(-(y2 + theta)))"])
+        pp(w, s) = _pp_test_json(call("phase_portrait", Dict{String, Any}("model" => ctrnn(w, s))))
+        # one travelling-wave cycle around the saddle (period 4.339 by collocation, see limit_cycle)
+        t = @elapsed s1 = pp(-16.67, 1.667)
+        @test t < 120
+        a = only(s1["attractors"])
+        @test a["type"] == "periodic" && a["basin_fraction"] ≈ 1
+        @test a["period"] ≈ 4.339 rtol = 1e-2
+        @test only(s1["equilibria"])["stability"] == "saddle"
+        @test s1["settings"]["recurrence_time_step"] < 0.2   # capped by the saddle's oscillation frequency
+        # bistable: rest and oscillation (period 22.30)
+        s2 = pp(-15.83, 8.333)
+        @test sort([a["type"] for a in s2["attractors"]]) == ["fixed_point", "periodic"]
+        @test only(filter(a -> a["type"] == "periodic", s2["attractors"]))["period"] ≈ 22.30 rtol = 1e-2
+        @test only(filter(a -> a["type"] == "fixed_point", s2["attractors"]))["matched_equilibrium"]["stability"] == "stable"
+        # the symmetric rest state and its three rotated asymmetric ones
+        s3 = pp(-15.0, 9.583)
+        @test length(s3["attractors"]) == 4 && all(a -> a["type"] == "fixed_point", s3["attractors"])
+        @test all(a -> a["matched_equilibrium"]["stability"] == "stable", s3["attractors"])
+        @test count(e -> e["stability"] == "stable", s3["equilibria"]) == 4
+        @test sum(a["basin_fraction"] for a in s3["attractors"]) ≈ 1
+        # several portraits at once, as the server runs tool calls on threads
+        t = @elapsed rs = fetch.([Threads.@spawn call("phase_portrait", Dict{String, Any}("model" => ctrnn(w, 1.667)))
+                                  for w in (-20.0, -19.0, -18.0, -17.0, -16.67, -15.0)])
+        @test all(r -> r isa Vector, rs)
+        @test all(r -> only(_pp_test_json(r)["attractors"])["type"] == "periodic", rs)
+        @test t < 180
+    end
+
     @testset "projection: nullclines skipped with a note" begin
         s = _pp_test_json(call("phase_portrait", Dict{String, Any}("model" => lorenz, "states" => ["x", "z"],
                                                                    "nullclines" => true, "n_samples" => 50)))

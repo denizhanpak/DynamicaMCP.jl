@@ -38,6 +38,11 @@
         @test all(p -> abs(p["beta1"]) < 1e-6, fold)                                    # fold: beta1 = 0
         @test all(p -> p["beta2"] >= -1e-6 && isapprox(p["beta1"], -p["beta2"]^2; atol = 1e-5), hopf)  # Hopf: beta1 = -beta2², beta2 > 0
         @test r["summary"]["curves"]["hopf"] >= 1
+        # lines along both parameters seed the curves, so the other order finds the same curves and point
+        r2 = quiet(() -> call("bifurcation_curves", Dict("model" => bt, "parameters" => ["beta2", "beta1"])))
+        @test r2["summary"] == r["summary"]
+        q2 = only(filter(q -> q["kind"] == "bogdanov-takens", r2["codim2_points"]))
+        @test hypot(q2["beta1"] - q["beta1"], q2["beta2"] - q["beta2"]) < 1e-6
     end
 
     @testset "errors" begin

@@ -22,8 +22,8 @@ function _branches_special_point(m, br, i, pname)
     sp = br.specialpoint[i]
     sp.type === :endpoint && return nothing
     d = Dict{String, Any}(
-        "parameter" => json_number(sp.param),
-        "state" => Dict{String, Any}(string(v) => json_number(getproperty(sp.printsol, v)) for v in statenames(m)))
+        "parameter" => json_parameter(m, pname, sp.param),
+        "state" => json_state(m, [getproperty(sp.printsol, v) for v in statenames(m)]))
     if sp.type === :bp
         # BifurcationKit reports folds as :bp; the normal form says fold, pitchfork or transcritical.
         nf = _branches_normal_form(br, i)
@@ -34,7 +34,7 @@ function _branches_special_point(m, br, i, pname)
         nf = _branches_normal_form(br, i)
         if nf !== nothing
             d["criticality"] = lowercase(string(nf.type))      # supercritical / subcritical / degenerate
-            d["frequency"] = json_number(abs(nf.ω))            # ω of the eigenvalues ±iω; period ≈ 2π/ω
+            d["frequency"] = json_round(abs(nf.ω))            # ω of the eigenvalues ±iω; period ≈ 2π/ω
         end
     elseif sp.type === :nd
         d["type"] = "undetermined"
@@ -64,11 +64,11 @@ function _branches_entry(m, br, pname, max_points)
         d === nothing || push!(specials, d)
     end
     idx = sort!(collect(keep))
-    col(x) = [json_number(x[j]) for j in idx]
+    col(x, scale) = [json_round(x[j]; scale) for j in idx]
     return Dict{String, Any}(
         "points" => Dict{String, Any}(
-            "parameter" => col(br.branch.param),
-            "states" => Dict{String, Any}(string(v) => col(getproperty(br.branch, v)) for v in vars),
+            "parameter" => col(br.branch.param, _param_scale(m, pname)),
+            "states" => Dict{String, Any}(string(v) => col(getproperty(br.branch, v), hi - lo) for (v, (lo, hi)) in zip(vars, m.bounds)),
             "stable" => Bool[br.branch.stable[j] for j in idx],
             "n_unstable" => Int[br.branch.n_unstable[j] for j in idx]),
         "n_points_computed" => n,
@@ -115,7 +115,7 @@ function _branches_handler(args)
     return Dict{String, Any}(
         "parameter" => string(pname),
         "range" => [json_number(lo), json_number(hi)],
-        "fixed_parameters" => Dict{String, Any}(string(k) => json_number(v) for (k, v) in pairs(m.p) if k != pname),
+        "fixed_parameters" => Dict{String, Any}(string(k) => json_parameter(m, k, v) for (k, v) in pairs(m.p) if k != pname),
         "summary" => _branches_summary(entries, (lo, hi)),
         "branches" => entries)
 end

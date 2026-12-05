@@ -3,12 +3,13 @@
 # ════════════════════════════════════════════════════════════════════════════
 
 function _equilibria_entry(m, e::Equilibrium, eigenvectors::Bool)
+    ρ = maximum(abs, e.eigenvalues; init = 0.0)   # eigenvalues are rounded on the scale of the largest
     d = Dict{String, Any}(
-        "state" => Dict{String, Any}(string(n) => json_number(x) for (n, x) in zip(statenames(m), e.u)),
+        "state" => json_state(m, e.u),
         "stability" => string(e.stability),
         "type" => string(e.kind),
-        "eigenvalues" => [json_number(λ) for λ in e.eigenvalues])
-    eigenvectors && (d["eigenvectors"] = [[json_number(z) for z in v] for v in eachcol(e.eigenvectors)])
+        "eigenvalues" => [json_round(λ; scale = ρ) for λ in e.eigenvalues])
+    eigenvectors && (d["eigenvectors"] = [[json_round(z; scale = 1) for z in v] for v in eachcol(e.eigenvectors)])
     return d
 end
 
@@ -19,7 +20,7 @@ function _equilibria_handler(args)
     vecs = get(args, "eigenvectors", false) === true
     eqs = equilibria(m; tol)
     return Dict{String, Any}(
-        "parameters" => Dict{String, Any}(string(k) => json_number(v) for (k, v) in pairs(m.p)),
+        "parameters" => json_parameters(m),
         "count" => length(eqs),
         "equilibria" => [_equilibria_entry(m, e, vecs) for e in eqs])
 end

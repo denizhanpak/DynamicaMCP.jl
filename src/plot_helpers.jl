@@ -74,17 +74,37 @@ function png_bytes(fig)
 end
 
 """
-    plot_result(fig, summary::AbstractDict; save_path = nothing) -> Vector{Content}
+    check_save_path(save_path) -> String
+
+The absolute path for a `save_path` argument (see [`SAVE_PATH_SCHEMA`](@ref)); throws an
+`ArgumentError` unless it ends in `.png` and its directory exists. Slow tools call it before
+computing, so a bad path fails at once.
+"""
+function check_save_path(save_path)
+    save_path isa AbstractString || throw(ArgumentError("save_path must be a string, got $(repr(save_path))"))
+    path = abspath(expanduser(string(save_path)))
+    endswith(lowercase(path), ".png") || throw(ArgumentError("save_path must end in .png"))
+    isdir(dirname(path)) || throw(ArgumentError("save_path's directory $(dirname(path)) does not exist"))
+    return path
+end
+
+"""
+    png_size(png::AbstractVector{UInt8}) -> (width, height)
+
+Pixel size of a PNG image, read from its header.
+"""
+png_size(png::AbstractVector{UInt8}) = (Int(ntoh(reinterpret(UInt32, png[17:20])[1])),
+                                         Int(ntoh(reinterpret(UInt32, png[21:24])[1])))
+
+"""
+    plot_result(fig, summary::AbstractDict; save_path = nothing, png = png_bytes(fig)) -> Vector{Content}
 
 A tool result with the figure as a PNG image followed by `summary` as JSON text. If `save_path`
 is given, the PNG is also written there and the path is added to the summary as `"saved_to"`.
 """
-function plot_result(fig, summary::AbstractDict; save_path = nothing)
-    png = png_bytes(fig)
+function plot_result(fig, summary::AbstractDict; save_path = nothing, png = png_bytes(fig))
     if save_path !== nothing
-        path = abspath(expanduser(string(save_path)))
-        endswith(lowercase(path), ".png") || throw(ArgumentError("save_path must end in .png"))
-        isdir(dirname(path)) || throw(ArgumentError("save_path's directory $(dirname(path)) does not exist"))
+        path = check_save_path(save_path)
         write(path, png)
         summary = merge(summary, Dict{String, Any}("saved_to" => path))
     end

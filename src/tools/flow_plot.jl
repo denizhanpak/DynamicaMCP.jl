@@ -164,8 +164,10 @@ function _flow_handler(args)
     CairoMakie.Colorbar(fig[3, 2]; colormap = _flow_colormap(), limits = (0, 1), ticks = ([0, 1], ["start", "end"]),
                         label = "time along each trajectory", height = CairoMakie.Relative(0.5))
 
-    lat = Dict{String, Any}(string(v) => Dict{String, Any}("min" => json_number(first(c)), "max" => json_number(last(c)),
-                                                           "points" => n) for (v, c) in zip(lattice, coords))
+    width(i) = m.bounds[i][2] - m.bounds[i][1]
+    lat = Dict{String, Any}(string(v) => Dict{String, Any}("min" => json_round(first(c); scale = width(i)),
+                                                           "max" => json_round(last(c); scale = width(i)), "points" => n)
+                            for (v, c, i) in zip(lattice, coords, lidx))
     summary = Dict{String, Any}(
         "plotted_states" => string.(vars),
         "dims" => length(vars),
@@ -173,12 +175,12 @@ function _flow_handler(args)
         "lattice_states" => string.(lattice),
         "lattice_points_per_state" => n,
         "lattice" => lat,
-        "fixed_states" => Dict{String, Any}(string(k) => json_number(v) for (k, v) in fixed),
+        "fixed_states" => Dict{String, Any}(string(k) => json_round(v; scale = width(findfirst(==(k), names))) for (k, v) in fixed),
         "integration_time" => json_number(T),
         "backward" => backward,
         "left_box_forward" => fwd_left,
         "left_box_backward" => bwd_left,
-        "parameters" => Dict{String, Any}(string(k) => json_number(v) for (k, v) in pairs(m.p)))
+        "parameters" => json_parameters(m))
     return plot_result(fig, summary; save_path = get(args, "save_path", nothing))
 end
 

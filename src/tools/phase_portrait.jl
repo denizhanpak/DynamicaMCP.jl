@@ -11,9 +11,6 @@ _pp_color(i) = _pp_ATTRACTOR_COLORS[mod1(i, length(_pp_ATTRACTOR_COLORS))]
 const _pp_TYPE_LABEL = Dict("fixed_point" => "fixed point", "periodic" => "limit cycle",
                             "complex" => "complex (quasiperiodic or chaotic)")
 
-_pp_round(x) = round(x; sigdigits = 4)
-_pp_point(names, u) = Dict{String, Any}(string(n) => json_number(x) for (n, x) in zip(names, u))
-
 function _pp_positive(args, key, default, T)
     x = get(args, key, default)
     x isa Real || throw(ArgumentError("$key must be a number"))
@@ -27,28 +24,19 @@ function _pp_bool(args, key)
     return x
 end
 
-# Attractors.jl's recurrence algorithm complains when a new attractor runs into the cells of
-# a known one, which with a too-small recurrence threshold happens for chaotic attractors.
-_pp_isrecurrence_error(err) = err isa ErrorException && occursin("previously-found attractor", err.msg)
-
-# Map random initial conditions in the box to attractors. Returns (fractions, attractors, Δt).
-function _pp_find_attractors(m, res, nsamples, ttr, seed)
+# Map random initial conditions in the box to attractors with the settings chart_regions uses
+# (`_recurrence_attractors` in regions.jl: explicit Δt, horizon 10 × the box, at most 100 000
+# steps per start, a retry with 10 × the recurrences). Returns (fractions, attractors, Δt).
+function _pp_find_attractors(m, eqs, res, nsamples, ttr, seed)
     lo, hi = first.(m.bounds), last.(m.bounds)
     d = length(lo)
-    grid = Tuple(range(l, h; length = res) for (l, h) in zip(lo, hi))
     rng = Attractors.Random.Xoshiro(seed)
     ics = [Dynamica.SVector{d, Float64}(lo .+ rand(rng, d) .* (hi .- lo)) for _ in 1:nsamples]
-    ds = Attractors.CoupledODEs(m)
-    for (k, rec) in enumerate((1000, 10_000))
-        bmap = Attractors.BasinMapRecurrences(ds, grid; sparse = true, Ttr = ttr, consecutive_recurrences = rec,
-                                              attractor_locate_steps = rec)
-        try
-            fs = Attractors.basins_fractions(bmap, Attractors.PrescribedICs(ics); show_progress = false)
-            return fs, Attractors.extract_attractors(bmap), bmap.bsn_nfo.Δt
-        catch err
-            (_pp_isrecurrence_error(err) && k == 1) || rethrow()
-        end
-    end
+    fs, atts, Δt = _recurrence_attractors(m, ics, eqs; res, rec = 1000, Ttr = ttr)
+    fs === nothing && error("Attractors.jl's recurrence search ran into a previously found attractor twice (also with " *
+                            "10 × the recurrences): two attractors may share grid cells, or a slow transient was taken " *
+                            "for an attractor. Try other grid_points, or a transient_time.")
+    return fs, atts, Δt
 end
 
 # Largest Lyapunov exponent from u (ChaosTools), or nothing if it cannot be computed.
@@ -83,25 +71,11 @@ function _pp_classify(m, u0, tint)
     λ = left ? nothing : _pp_lyapunov(m, U[:, end], tint)
     out = merge(out, (; lyapunov = λ))
     n < 100 && return out
-    ext = sqrt(sum(abs2, rng ./ scale))
-    dist(i, j) = sqrt(sum(abs2, (U[:, i] .- U[:, j]) ./ scale))
-    stepmax = maximum(dist(i, i + 1) for i in 1:n-1)
-    tol = 0.01ext + stepmax
-    h = n ÷ 2
-    # candidate lags: local minima of the distance to the last point that come close to it
-    dlast = [dist(i, n) for i in 1:n]
-    for i in n-1:-1:h+1
-        (dlast[i] <= tol && dlast[i] <= dlast[i-1] && dlast[i] <= dlast[i+1]) || continue
-        k = n - i
-        k < 3 && continue
-        if all(j -> dist(j, j - k) <= tol, h+k:n)
-            T = t[n] - t[i]
-            # exponential divergence over one period means it is not a cycle
-            (λ !== nothing && λ * T > 0.05) && return out
-            return merge(out, (; type = "periodic", period = T))
-        end
-    end
-    return out
+    T = _orbit_period(U, t, scale)   # lag at which the second half of the window repeats (regions.jl)
+    T === nothing && return out
+    # exponential divergence over one period means it is not a cycle
+    (λ !== nothing && λ * T > 0.05) && return out
+    return merge(out, (; type = "periodic", period = T))
 end
 
 # The recurrence algorithm can label one attractor twice (e.g. a limit cycle when the integrator
@@ -141,8 +115,8 @@ function _pp_handler(args)
     notes = String[]
 
     # ── attractors ──
-    fs, atts, Δt = _pp_find_attractors(m, res, nsamples, ttr, seed)
     eqs = equilibria(m)
+    fs, atts, Δt = _pp_find_attractors(m, eqs, res, nsamples, ttr, seed)
     scale = last.(m.bounds) .- first.(m.bounds)
     found = map(sort(collect(keys(atts)))) do k
         A = atts[k]
@@ -200,7 +174,7 @@ function _pp_handler(args)
                 drawn = String[]
                 :stable in which && nneg == 1 && push!(drawn, "stable")
                 :unstable in which && N - nneg == 1 && push!(drawn, "unstable")
-                push!(manifolds, Dict{String, Any}("saddle" => _pp_point(names, e.u), "drawn" => drawn,
+                push!(manifolds, Dict{String, Any}("saddle" => json_state(m, e.u), "drawn" => drawn,
                                                    "stable_dimension" => nneg, "unstable_dimension" => N - nneg))
             end
             any(d -> length(d["drawn"]) < length(which), manifolds) &&
@@ -246,26 +220,27 @@ function _pp_handler(args)
     diverging > 0 && push!(notes, "$(round(100diverging; digits = 1)) % of the initial conditions did not reach an attractor " *
                                   "inside the box (they left it, diverged, or did not settle); enlarge the box if an attractor lies outside it")
     isempty(found) && push!(notes, "no attractor was found inside the state box")
-    eqd(e) = Dict{String, Any}("state" => _pp_point(names, e.u), "stability" => string(e.stability), "type" => string(e.kind))
+    eqd(e) = Dict{String, Any}("state" => json_state(m, e.u), "stability" => string(e.stability), "type" => string(e.kind))
     attractors = map(enumerate(found)) do (i, a)
-        d = Dict{String, Any}("id" => i, "type" => a.type, "basin_fraction" => json_number(a.fraction),
-                              "point" => _pp_point(names, a.rep), "color" => string(_pp_color(i)),
-                              "extent" => Dict{String, Any}(string(n) => Dict("min" => json_number(a.mins[j]), "max" => json_number(a.maxs[j]))
+        d = Dict{String, Any}("id" => i, "type" => a.type, "basin_fraction" => json_round(a.fraction),
+                              "point" => json_state(m, a.rep), "color" => string(_pp_color(i)),
+                              "extent" => Dict{String, Any}(string(n) => Dict("min" => json_round(a.mins[j]; scale = scale[j]),
+                                                                              "max" => json_round(a.maxs[j]; scale = scale[j]))
                                                             for (j, n) in enumerate(names)))
-        a.period === nothing || (d["period"] = json_number(a.period))
-        a.lyapunov === nothing || (d["lyapunov_exponent"] = json_number(a.lyapunov))
+        a.period === nothing || (d["period"] = json_round(a.period))
+        a.lyapunov === nothing || (d["lyapunov_exponent"] = json_round(a.lyapunov; sigdigits = 4))
         a.type == "fixed_point" && (d["matched_equilibrium"] = a.matched === nothing ? nothing : eqd(a.matched))
         d
     end
     summary = Dict{String, Any}(
         "attractors" => attractors,
         "attractor_count" => length(found),
-        "diverging_fraction" => json_number(diverging),
+        "diverging_fraction" => json_round(diverging),
         "equilibria" => [eqd(e) for e in eqs],
         "plotted_states" => string.(vars),
-        "parameters" => Dict{String, Any}(string(k) => json_number(v) for (k, v) in pairs(m.p)),
+        "parameters" => json_parameters(m),
         "settings" => Dict{String, Any}("grid_points" => res, "n_samples" => nsamples, "integration_time" => tint,
-                                        "transient_time" => ttr, "seed" => seed, "recurrence_time_step" => json_number(Δt)),
+                                        "transient_time" => ttr, "seed" => seed, "recurrence_time_step" => json_round(Δt; sigdigits = 4)),
         "notes" => notes)
     isempty(which) || (summary["saddle_manifolds"] = manifolds)
     return plot_result(fig, summary; save_path = get(args, "save_path", nothing))
@@ -280,14 +255,18 @@ push!(TOOLS, dynamica_tool(
         manifolds of saddles. Attractors are found with Attractors.jl's recurrence algorithm: \
         n_samples random initial conditions in the box are integrated on a grid of grid_points \
         cells per state until they keep revisiting the same cells, which identifies an attractor \
-        and its basin fraction. Each attractor is then integrated for integration_time (transient) \
+        and its basin fraction. The search uses the settings of chart_regions: a time step of 10 cell \
+        diagonals over the mean speed in the box, capped at 1/20 of the fastest oscillation period of \
+        the equilibria, a trajectory farther than 10 × the box from the origin counts as diverging, and \
+        each start gets at most 100 000 steps (it then counts as not settling). Each attractor is then \
+        integrated for integration_time (transient) \
         plus integration_time (sampled) and classified: "fixed_point" (no motion; matched to an \
         equilibrium), "periodic" (the orbit repeats itself; a limit cycle, with its period), or \
         "complex" (bounded but not periodic within the window: quasiperiodic or chaotic; the tool \
         does not tell these apart, a Lyapunov exponent would). The plot is a projection onto 2 or 3 \
         states. Attractors outside the box are not found; unstable sets (repellers, saddles, \
         unstable cycles) are never attractors, although equilibria of all kinds are drawn. Takes \
-        seconds for 2-3 states.
+        seconds for 2-3 states (0.3-1.5 s for the 3-neuron CTRNN of the tutorial after compilation).
 
         Output: a PNG and a JSON summary: "attractors": [{"id" (as in the legend A1, A2, ...), \
         "type", "basin_fraction" (share of the sampled initial conditions), "point" {state: value} \
@@ -298,7 +277,8 @@ push!(TOOLS, dynamica_tool(
         left the box, diverged or did not settle); "equilibria": [{"state", "stability", "type"}]; \
         "saddle_manifolds" (when requested): per saddle, which 1D manifolds were drawn and the \
         stable/unstable dimensions; "notes" (e.g. why nullclines were skipped); "plotted_states"; \
-        "parameters"; "settings".""",
+        "parameters"; "settings" (including "recurrence_time_step"). Numbers are rounded to 10 \
+        significant digits.""",
     properties = Dict{String, Any}(
         "model" => MODEL_SCHEMA,
         "states" => PLOT_STATES_SCHEMA,
